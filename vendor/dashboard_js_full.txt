@@ -15,8 +15,8 @@ let NTP_AWARD_ACTIVATION = __ACTIVATION_JSON__;
 let NODES = KPI.nodes, GEO = KPI.geo, GEO_MN = KPI.geo_mn || {}, GEO_MN_SHEET = KPI.geo_mn_sheet || {};
 // RTDL (Rural TB Diagnostic Laboratory / GenXpert-capable) sites - the only facilities that submit
 // GenXpert Examination / GenXpert Utilization / GenXpert Result Release / Stool Base Examination
-// data. Those 4 Laboratory sub-modules restrict the Facility dropdown to this set and disable the
-// Municipality dropdown (RTDL coverage spans specific facilities, not whole municipalities). See
+// data. Those 4 Laboratory sub-modules restrict the Facility dropdown to this set.
+// Municipality choices are limited to towns with multiple eligible facilities. See
 // isRtdlRestricted() / RTDL_LAB_SUBS below and renderFilterBar()'s use of RTDL_FACILITIES.
 // Real Bicol Region administrative boundaries (province + municipality polygons), sourced from
 // faeldon/philippines-json-maps (2011 medres dataset, PSA/NAMRIA-derived), converted from topojson
@@ -266,13 +266,13 @@ function officialAward(scope, province, catKey, level){
 }
 const RTDL_LAB_SUBS = new Set(["genxpert_exam","genxpert_util","genxpert_release","stool"]);
 // True when the current view is one of the 4 RTDL-restricted Laboratory sub-modules - the Facility
-// dropdown should list only RTDL_FACILITIES and the Municipality dropdown should be disabled.
+// dropdown should list only RTDL_FACILITIES.
 function isRtdlRestricted(){ return state.module==="lab" && RTDL_LAB_SUBS.has(state.labSub); }
 const LAB_FACILITY_LAB_SUBS = new Set(["dssm","parago"]);
 // True when the current view is DSSM Examination or Parago Case Examination - the Facility
 // dropdown should list only that sub-module's own Laboratory Facility roster (DSSM_FACILITIES or
 // PARAGO_FACILITIES via currentLabFacilitySet(), broader TML+RTDL lists) and the Municipality
-// dropdown should be disabled, matching the UX established for the 4 RTDL-restricted sub-modules above.
+// dropdown uses the same multi-facility municipality rule as the other modules.
 function isLabFacilityRestricted(){ return state.module==="lab" && state.labSub !== "summary"; }
 const QUARTER_LABELS = {Q1:"1st Quarter", Q2:"2nd Quarter", Q3:"3rd Quarter", Q4:"4th Quarter"};
 let charts = {};
@@ -558,6 +558,11 @@ function currentNodeRaw(){
       if(!realMuni) return {node: NODES["P|"+p], label: LABEL[p]};
       return {node: NODES["F|"+p+"|"+realMuni+"|"+state.facility], label: `${LABEL[p]} → ${titleCase(state.facility)}`};
     }
+    if(state.muni==="__MN__"){
+      if(state.facility==="ALL") return {node: NODES["P|"+p], label: `${LABEL[p]} → MN Facilities`};
+      const realMuni = mnFacilityMuni(p, state.facility);
+      return {node: NODES[realMuni ? "F|"+p+"|"+realMuni+"|"+state.facility : "P|"+p], label: `${LABEL[p]} → MN Facility → ${titleCase(state.facility)}`};
+    }
     if(state.facility==="ALL") return {node: NODES["M|"+p+"|"+state.muni], label: `${LABEL[p]} → ${muniCrumbLabel(state.muni)}`};
     if(state.facility===MN_SUMMARY_VALUE) return {node: NODES["M|"+p+"|"+state.muni], label: `${LABEL[p]} → ${titleCase(state.muni)} → MN Facilities`};
     return {node: NODES["F|"+p+"|"+state.muni+"|"+state.facility], label: `${LABEL[p]} → ${titleCase(state.muni)} → ${titleCase(state.facility)}`};
@@ -612,12 +617,6 @@ sb.querySelectorAll("button").forEach(b=> b.addEventListener("click", ()=>{
   state.labSub="summary";
   if(wasUseMN !== facilityUsesMN()) state.facility="ALL"; // Facility dropdown source (GEO vs GEO_MN) is switching
   if(state.facility===MN_SUMMARY_VALUE && state.module!=="cnr") state.facility="ALL"; // "MN Facilities" summary option only exists in CNR
-  // MN module always looks at the private sector across the whole province (drill-down happens via
-  // the Facility dropdown, sourced from GEO_MN), so the Municipality dropdown is locked to "All
-  // Municipalities" and disabled while MN is active (see renderFilterBar()).
-  if(state.module==="mn") state.muni="ALL";
-  // Target vs. Accomplishment lists only iDOTS/DOTS facilities, so never inherit the MN pseudo-municipality.
-  if(state.module==="target" && state.muni==="__MN__"){ state.muni="ALL"; state.facility="ALL"; }
   sb.querySelectorAll("button").forEach(x=>x.classList.remove("active")); b.classList.add("active");
   renderFilterBar();
   renderKPIRow(currentNode().node);
@@ -845,6 +844,40 @@ function printAwardeeDetail(){
   w.focus();
 }
 
+// Count only distinct facilities selectable in the current module, not other facility types.
+// Filtering municipality options must never remove a facility from the province-wide list.
+function selectableFacilities(p, muni){
+  const mnMode = state.module==="mn" || muni==="__MN__";
+  const src = state.module==="mn" ? (GEO_MN_SHEET[p]||{}) : (mnMode ? (GEO_MN[p]||{}) : (GEO[p]||{}));
+  let facs = (muni==="ALL" || muni==="__MN__") ? Object.values(src).flat() : (src[muni]||[]);
+  if(isRtdlRestricted()) facs = facs.filter(f=>RTDL_FACILITIES.has(f));
+  else if(isLabFacilityRestricted()){
+    const labSet = new Set([...RTDL_FACILITIES, ...DSSM_FACILITIES, ...PARAGO_FACILITIES]);
+    facs = facs.filter(f=>labSet.has(f));
+  } else if(!mnMode){
+    if(state.module==="cnr") facs = facs.filter(f=>IDOTS_DOTS_FACILITIES.has(f) || CNR_REFERRING_WITH_DATA.has(f));
+    else if(["tsr","tpt","screening","pict","target"].includes(state.module)) facs = facs.filter(f=>IDOTS_DOTS_FACILITIES.has(f));
+  }
+  if(state.module==="screening") facs = facs.filter(f=>!SCREENING_EXCLUDED_FACILITIES.has(f));
+  return [...new Set(facs)].sort();
+}
+function municipalityFilterOptions(p, isOps){
+  const src = state.module==="mn" ? (GEO_MN_SHEET[p]||{}) : (GEO[p]||{});
+  const munis = isOps ? Object.keys(src).filter(m=>selectableFacilities(p,m).length>1).sort() : [];
+  const mnSrc = state.module==="mn" ? (GEO_MN_SHEET[p]||{}) : (GEO_MN[p]||{});
+  const hasMN = !!(isOps && Object.values(mnSrc).some(facs=>facs.length));
+  if(state.muni!=="ALL" && !(state.muni==="__MN__" ? hasMN : munis.includes(state.muni))){
+    state.muni="ALL";
+    state.facility="ALL";
+  }
+  return {munis, hasMN};
+}
+function municipalityOptionsHtml(munis, hasMN){
+  return `<option value="ALL" ${state.muni==="ALL"?'selected':''}>All Municipalities</option>` +
+    munis.map(m=>`<option value="${m}" ${m===state.muni?'selected':''}>${titleCase(m)}</option>`).join("") +
+    (hasMN ? `<option value="__MN__" ${state.muni==="__MN__"?'selected':''}>MN Facility</option>` : "");
+}
+
 function renderFilterBar(){
   const fb = document.getElementById("filterbar");
   if(state.page==="REGION"){
@@ -853,7 +886,7 @@ function renderFilterBar(){
     const isOps = hasProvince && OPS.includes(p);
     const rtdlMode = isRtdlRestricted();
     const labMode = isLabFacilityRestricted();
-    const munis = isOps ? Object.keys(GEO[p]||{}).sort() : [];
+    const {munis, hasMN} = municipalityFilterOptions(p, isOps);
     // No province selected on REGION -> the Municipality/Facility selects below aren't rendered at
     // all (region-wide rollup), so refreshFacilityOptions() never runs to reset this; clear it here
     // so a stale single-facility banner from a previously-viewed province/page doesn't linger.
@@ -868,10 +901,9 @@ function renderFilterBar(){
         ${ALLP.map(pr=>`<option value="${pr}" ${pr===p?'selected':''}>${LABEL[pr]}</option>`).join("")}</select>`
       + (hasProvince ? `
       <label>Municipality</label>
-      <select id="fMuni" ${(munis.length && state.module!=="mn" && !rtdlMode && !labMode)? "":"disabled"}><option value="ALL">All Municipalities</option>
-        ${munis.map(m=>`<option value="${m}" ${m===state.muni?'selected':''}>${titleCase(m)}</option>`).join("")}</select>
+      <select id="fMuni" ${(munis.length || hasMN)? "":"disabled"}>${municipalityOptionsHtml(munis, hasMN)}</select>
       <label>${facilityUsesMN() ? "MN Facility" : (rtdlMode ? "Facility (RTDL sites)" : (labMode ? "Facility (Laboratory sites)" : "Facility"))}</label>
-      <select id="fFacility" ${(munis.length && !(state.module==="lab"))? "":"disabled"}><option value="ALL">All Facilities</option></select>` : "")
+      <select id="fFacility" disabled><option value="ALL">All Facilities</option></select>` : "")
       + `
       <label>Period</label>
       <select id="fPeriod" class="period-select">
@@ -889,52 +921,10 @@ function renderFilterBar(){
     if(hasProvince){
       const facSel = document.getElementById("fFacility");
       function refreshFacilityOptions(){
-        let regularFacs = [], showMnSummary = false;
-        if(!isOps){ /* stays empty */ }
-        else if(rtdlMode){
-          // GenXpert Examination / Utilization / Result Release / Stool Base Examination are only
-          // performed at RTDL (Rural TB Diagnostic Laboratory)-equipped sites - Facility is
-          // restricted to those sites region-wide within this province (Municipality is locked
-          // above, since RTDL coverage is per-facility, not per-town).
-          regularFacs = Object.values(GEO[p]||{}).flat().filter(f=>RTDL_FACILITIES.has(f)).sort();
-        }
-      else if(labMode){
-        // All Laboratory sub-modules: show only laboratory facilities (union of RTDL + DSSM + Parago)
-        // region-wide within this province; Municipality locked.
-        const labFacSet = new Set([...RTDL_FACILITIES, ...DSSM_FACILITIES, ...PARAGO_FACILITIES]);
-        regularFacs = Object.values(GEO[p]||{}).flat().filter(f=>labFacSet.has(f)).sort();
-      }
-        else if(state.module==="cnr"){
-          // CNR module: regular (GEO) facilities only - individual MN facilities are NOT listed here.
-          // If this municipality/province has any private-sector (GEO_MN) data, a single "MN
-          // Facilities" option is appended; selecting it shows an aggregated MN Accomplishments
-          // Summary instead of drilling into any specific facility (see MN_SUMMARY_VALUE).
-          const g = GEO[p]||{}, gm = GEO_MN[p]||{};
-          regularFacs = state.muni==="ALL" ? Object.values(g).flat().sort() : (g[state.muni]||[]).slice().sort();
-          const mnList = state.muni==="ALL" ? Object.values(gm).flat() : (gm[state.muni]||[]);
-          showMnSummary = mnList.length>0;
-        }
-        else {
-          // MN module: scoped to facilities that literally have a row in the MN 2026 sheet itself
-          // (GEO_MN_SHEET, narrower than GEO_MN's broader name-suffix classification) - per instruction.
-          const src = state.module==="mn" ? (GEO_MN_SHEET[p]||{}) : (facilityUsesMN() ? (GEO_MN[p]||{}) : (GEO[p]||{}));
-          regularFacs = state.muni==="ALL" ? Object.values(src).flat().sort() : (src[state.muni]||[]).slice().sort();
-        }
-        if(state.module==="screening"){
-          regularFacs = regularFacs.filter(f=>!SCREENING_EXCLUDED_FACILITIES.has(f));
-        }
-        if(state.module==="cnr"){
-          // Per instruction: CNR module's Facility dropdown is restricted to public-sector
-          // case-notifying (IDOTS/DOTS) facilities, PLUS any Referring/Not-Engaged facility that
-          // actually has real CNR patient rows in this dataset.
-          regularFacs = regularFacs.filter(f=>IDOTS_DOTS_FACILITIES.has(f) || CNR_REFERRING_WITH_DATA.has(f));
-        }
-        else if(state.module==="tsr" || state.module==="tpt" || state.module==="screening" || state.module==="pict" || state.module==="target"){
-          // TSR, TPT, Screening & Presumptive, PICT Examination, and Target vs. Accomplishment all restrict the Facility
-          // dropdown to public-sector case-notifying (IDOTS/DOTS) facilities only, per the
-          // facility.xlsx dropdown configuration (CNR/TSR/TPT/Screening/PICT/Target -> IDOTS Sheet).
-          regularFacs = regularFacs.filter(f=>IDOTS_DOTS_FACILITIES.has(f));
-        }
+        const regularFacs = isOps ? selectableFacilities(p, state.muni) : [];
+        const gm = GEO_MN[p]||{};
+        const mnList = state.muni==="ALL" ? Object.values(gm).flat() : (gm[state.muni]||[]);
+        const showMnSummary = isOps && state.module==="cnr" && state.muni!=="__MN__" && mnList.length>0;
         facSel.innerHTML = facilityOptionsHtml(regularFacs, showMnSummary, rtdlMode ? rtdlFacilityLabel : (labMode ? labFacilityLabel : null), regularFacs.length===0 ? labFacilityEmptyLabel(rtdlMode, labMode) : null);
         {
           const _totalFacOptions = regularFacs.length + (showMnSummary?1:0);
@@ -974,9 +964,7 @@ function renderFilterBar(){
     const isOps = OPS.includes(p);
     const rtdlMode = isRtdlRestricted();
     const labMode = isLabFacilityRestricted();
-    const munis = isOps ? Object.keys(GEO[p]||{}).sort() : [];
-    const hasMN = isOps && GEO_MN[p] && Object.keys(GEO_MN[p]).length>0;
-    const facilitySelectDisabled = !(munis.length) || state.module==="lab";
+    const {munis, hasMN} = municipalityFilterOptions(p, isOps);
     const qOnly = (state.module==="screening" || state.module==="pict");
     if(qOnly && state.period !== "quarterly"){
       state.period = "quarterly";
@@ -984,9 +972,7 @@ function renderFilterBar(){
     }
     fb.innerHTML = `
       <label>Municipality</label>
-      <select id="fMuni" ${(munis.length && state.module!=="mn" && !rtdlMode && !labMode)? "":"disabled"}><option value="ALL" ${state.muni==="ALL"?'selected':''}>All Municipalities</option>
-        ${munis.map(m=>`<option value="${m}" ${m===state.muni?'selected':''}>${titleCase(m)}</option>`).join("")}
-        ${(hasMN && state.module!=="cnr" && state.module!=="target" && !rtdlMode && !labMode)? `<option value="__MN__" ${state.muni==="__MN__"?'selected':''}>MN Facility</option>` : ""}</select>
+      <select id="fMuni" ${(munis.length || hasMN)? "":"disabled"}>${municipalityOptionsHtml(munis, hasMN)}</select>
       <label>${facilityUsesMN() ? "MN Facility" : (rtdlMode ? "Facility (RTDL sites)" : (labMode ? "Facility (Laboratory sites)" : "Facility"))}</label>
       <select id="fFacility" disabled><option value="ALL">All Facilities</option></select>
       <label>Period</label>
@@ -1000,57 +986,10 @@ function renderFilterBar(){
       </select>`;
     const facSel = document.getElementById("fFacility");
     function refreshFacilityOptions(){
-      let regularFacs = [], showMnSummary = false;
-      if(!isOps){ /* stays empty */ }
-      else if(rtdlMode){
-        // GenXpert Examination / Utilization / Result Release / Stool Base Examination are only
-        // performed at RTDL (Rural TB Diagnostic Laboratory)-equipped sites - Facility is
-        // restricted to those sites region-wide within this province (Municipality is locked
-        // above, since RTDL coverage is per-facility, not per-town).
-        regularFacs = Object.values(GEO[p]||{}).flat().filter(f=>RTDL_FACILITIES.has(f)).sort();
-      }
-      else if(labMode){
-        // All Laboratory sub-modules: show only laboratory facilities (union of RTDL + DSSM + Parago)
-        // region-wide within this province; Municipality locked.
-        const labFacSet = new Set([...RTDL_FACILITIES, ...DSSM_FACILITIES, ...PARAGO_FACILITIES]);
-        regularFacs = Object.values(GEO[p]||{}).flat().filter(f=>labFacSet.has(f)).sort();
-      }
-      else if(state.module==="cnr"){
-        // CNR module: regular (GEO) facilities only - individual MN facilities are NOT listed here.
-        // If this municipality/province has any private-sector (GEO_MN) data, a single "MN
-        // Facilities" option is appended; selecting it shows an aggregated MN Accomplishments
-        // Summary instead of drilling into any specific facility (see MN_SUMMARY_VALUE). The
-        // standalone "MN Facility" muni option stays hidden while CNR is active (redundant now).
-        const g = GEO[p]||{}, gm = GEO_MN[p]||{};
-        regularFacs = state.muni==="ALL" ? Object.values(g).flat().sort() : (g[state.muni]||[]).slice().sort();
-        const mnList = state.muni==="ALL" ? Object.values(gm).flat() : (gm[state.muni]||[]);
-        showMnSummary = mnList.length>0;
-      }
-      else {
-        // MN module: scoped to facilities that literally have a row in the MN 2026 sheet itself
-        // (GEO_MN_SHEET, narrower than GEO_MN's broader name-suffix classification) - per instruction.
-        // The "__MN__" pseudo-muni (used by every OTHER module to browse a private-sector facility)
-        // still sources from the broader GEO_MN, unaffected.
-        const src = state.module==="mn" ? (GEO_MN_SHEET[p]||{}) : (facilityUsesMN() ? (GEO_MN[p]||{}) : (GEO[p]||{}));
-        if(state.muni==="ALL"){ regularFacs = Object.values(src).flat().sort(); }
-        else if(state.muni==="__MN__"){ regularFacs = Object.values(GEO_MN[p]||{}).flat().sort(); }
-        else { regularFacs = (src[state.muni]||[]).slice().sort(); }
-      }
-      if(state.module==="screening"){
-        regularFacs = regularFacs.filter(f=>!SCREENING_EXCLUDED_FACILITIES.has(f));
-      }
-      if(state.module==="cnr"){
-        // Per instruction: CNR module's Facility dropdown is restricted to public-sector
-        // case-notifying (IDOTS/DOTS) facilities, PLUS any Referring/Not-Engaged facility that
-        // actually has real CNR patient rows in this dataset.
-        regularFacs = regularFacs.filter(f=>IDOTS_DOTS_FACILITIES.has(f) || CNR_REFERRING_WITH_DATA.has(f));
-      }
-      else if(state.module==="tsr" || state.module==="tpt" || state.module==="screening" || state.module==="pict" || state.module==="target"){
-        // TSR, TPT, Screening & Presumptive, PICT Examination, and Target vs. Accomplishment all restrict the Facility
-        // dropdown to public-sector case-notifying (IDOTS/DOTS) facilities only, per the
-        // facility.xlsx dropdown configuration (CNR/TSR/TPT/Screening/PICT/Target -> IDOTS Sheet).
-        regularFacs = regularFacs.filter(f=>IDOTS_DOTS_FACILITIES.has(f));
-      }
+      const regularFacs = isOps ? selectableFacilities(p, state.muni) : [];
+      const gm = GEO_MN[p]||{};
+      const mnList = state.muni==="ALL" ? Object.values(gm).flat() : (gm[state.muni]||[]);
+      const showMnSummary = isOps && state.module==="cnr" && state.muni!=="__MN__" && mnList.length>0;
       facSel.innerHTML = facilityOptionsHtml(regularFacs, showMnSummary, rtdlMode ? rtdlFacilityLabel : (labMode ? labFacilityLabel : null), regularFacs.length===0 ? labFacilityEmptyLabel(rtdlMode, labMode) : null);
       {
         const _totalFacOptions = regularFacs.length + (showMnSummary?1:0);

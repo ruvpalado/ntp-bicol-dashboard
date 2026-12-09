@@ -87,12 +87,11 @@ function select(id, value) {
 }
 window.document.querySelector('[data-m="cnr"]').click();
 select("fProvince", "CATANDUANES");
-select("fMuni", "BATO");
-assert.equal(window.eval("currentNode().node.cnr.cnr_cases"), 9);
-assert.match(window.document.getElementById("moduleContent").textContent, /9 notified/);
+assert.ok(![...window.document.getElementById("fMuni").options].some(o => o.value === "BATO"), "single-facility Bato is omitted from municipalities");
 select("fFacility", "BATO RURAL HEALTH UNIT - IDOTS");
 assert.equal(window.eval("currentNode().node.cnr.cnr_cases"), 9);
-select("fFacility", "ALL");
+assert.match(window.document.getElementById("moduleContent").textContent, /9 notified/);
+// Keep the facility selected: Bato now drills down through Facility, not Municipality.
 select("fPeriod", "monthly");
 select("fPeriodValue", "July");
 assert.equal(window.eval("currentNode().node.cnr.cnr_cases"), 4);
