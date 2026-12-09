@@ -244,8 +244,10 @@ node test_aggregation_integrity.js     # region equals the sum of its provinces,
 
 ## First-time individual owner setup
 
-`ADMIN_PASSWORD` is a shared login: entering an email alongside it still creates a shared-admin
-session. It does not create an individual account or grant owner-only request permissions.
+`ADMIN_PASSWORD` is a shared-login fallback. Valid individual email/password credentials are
+checked first, so an existing active owner keeps their individual identity even if their password
+happens to match `ADMIN_PASSWORD`. An unverified email never grants owner permissions; the shared
+fallback does not create an individual account. New owner setup still requires a separate password.
 
 1. Sign in with the shared admin password and open **Team Accounts** on `/admin`.
 2. Under **Set up individual owner account**, confirm the current shared admin password and choose
