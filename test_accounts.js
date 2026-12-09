@@ -380,6 +380,42 @@ function extractToken(mailHtml) {
   }
   check("bootstrap itself sends no mail (only approval notifications)", SENT_EMAILS.length === mailCount + 3);
 
+  // A previously active owner may already use the same password as ADMIN_PASSWORD.
+  // Correct individual credentials must win over the shared-password fallback.
+  {
+    const all = await userStore.getAllUsers();
+    const owner = all.find(u => u.email === OWNER);
+    owner.status = "active";
+    owner.passwordHash = auth.hashPassword(process.env.ADMIN_PASSWORD);
+    await userStore.saveAllUsers(all);
+    const signedIn = mockRes();
+    await login(mockReq({ method: "POST", body: { email: "  " + OWNER.toUpperCase() + "  ", password: process.env.ADMIN_PASSWORD } }), signedIn);
+    const cookie = (signedIn._headers["Set-Cookie"] || "").split(";")[0];
+    check("verified owner wins when individual and shared passwords match", auth.getSessionIdentity({ headers: { cookie } }) === OWNER);
+    for (const action of ["approve", "reject", "delete"]) {
+      const request = await userStore.createSignupRequest({ email: "priority-" + action + "@example.test" });
+      if (action === "approve") await userStore.setPasswordFromSetupToken(request.setupToken, "staff-password");
+      const response = mockRes();
+      await users(mockReq({ method: "POST", cookie, body: { action, email: request.user.email } }), response);
+      check("same-password owner login can " + action, response._status === 200);
+    }
+    for (const [label, email, password, status] of [
+      ["claimed owner with wrong individual password", OWNER, "master-pw", "active"],
+      ["pending owner", OWNER, "master-pw", "pending_approval"],
+      ["revoked owner", OWNER, "master-pw", "revoked"],
+      ["misspelled owner", "ruvipalado@gmail.com", "master-pw", "active"],
+      ["blank email", "", "master-pw", "active"],
+    ]) {
+      owner.status = status;
+      owner.passwordHash = auth.hashPassword("different-individual-password");
+      await userStore.saveAllUsers(all);
+      const response = mockRes();
+      await login(mockReq({ method: "POST", body: { email, password } }), response);
+      const fallbackCookie = (response._headers["Set-Cookie"] || "").split(";")[0];
+      check(label + " does not grant owner identity", auth.getSessionIdentity({ headers: { cookie: fallbackCookie } }) === "master");
+    }
+  }
+
   const pass = results.filter((r) => r[1]).length;
   const fail = results.filter((r) => !r[1]);
   console.log(`\n${"=".repeat(70)}`);

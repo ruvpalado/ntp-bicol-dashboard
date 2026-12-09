@@ -83,21 +83,7 @@ module.exports = async (req, res) => {
       return;
     }
 
-    // The shared master password still works exactly as before, checked first and regardless of
-    // whatever (if anything) is in the email field - this is what keeps the very first admin able to
-    // sign in and set up the individual owner account, which can approve account requests.
-    if (process.env.ADMIN_PASSWORD && safeEqual(password, process.env.ADMIN_PASSWORD)) {
-      const token = createSessionToken("master");
-      res.setHeader(
-        "Set-Cookie",
-        `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}`
-      );
-      res.writeHead(303, { Location: next });
-      res.end();
-      return;
-    }
-
-    // Individual account login.
+    // Verify the individual account first, including active status and password hash.
     if (loginEmail && password) {
       try {
         const user = await userStore.verifyLogin(loginEmail, password);
@@ -113,10 +99,24 @@ module.exports = async (req, res) => {
         }
       } catch (err) {
         console.error("POST /login: account lookup failed:", err);
-        // Falls through to the generic incorrect-credentials response below, same as a wrong
-        // password - a storage error here should not tell an unauthenticated caller anything more
-        // specific than "that didn't work".
+        // Never infer an individual identity from a failed lookup. The shared
+        // fallback below may still authenticate as master, never as the owner.
       }
+    }
+
+    // Fall back to the shared login only after checking individual credentials.
+    // Otherwise an active owner whose password matches ADMIN_PASSWORD is silently
+    // signed in as master and loses owner-only request permissions. Merely typing
+    // the owner's email must never grant that identity without verifyLogin above.
+    if (process.env.ADMIN_PASSWORD && safeEqual(password, process.env.ADMIN_PASSWORD)) {
+      const token = createSessionToken("master");
+      res.setHeader(
+        "Set-Cookie",
+        `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}`
+      );
+      res.writeHead(303, { Location: next });
+      res.end();
+      return;
     }
 
     res.writeHead(303, { Location: `/login?error=1&next=${encodeURIComponent(next)}` });
