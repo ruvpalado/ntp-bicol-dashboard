@@ -3,7 +3,7 @@ const { getCurrentKpi, blobConfigured } = require("../lib/kpiStore");
 const { AWARD_CATEGORIES } = require("../lib/awardRanking");
 const { PROVINCE_SLOTS, REFERENCE_SLOTS } = require("../lib/provinceTemplate");
 const { canClearHistory } = require("../lib/historyAccess");
-const { canManageAccountRequests } = require("../lib/accountRequestAccess");
+const { ACCOUNT_OWNER_EMAIL, canManageAccountRequests } = require("../lib/accountRequestAccess");
 
 const PROVINCE_LABELS = {
   ALBAY: "Albay", "CAMARINES NORTE": "Camarines Norte", "CAMARINES SUR": "Camarines Sur",
@@ -348,6 +348,20 @@ function adminPageHtml({ updatedAt, source, storageWarning, dataQualityIssues, p
       admin password (used to sign in right now if you&rsquo;re not using an individual account) still
       works regardless of anything here.
     </div>
+    ${signedInAs === "master" ? `<div class="slot" id="ownerSetupBox">
+      <h3>Set up individual owner account</h3>
+      <p class="slot-meta">The shared password does not identify you as the owner. First-time setup activates
+        ${ACCOUNT_OWNER_EMAIL} without email delivery. It cannot replace an active or disabled owner account.
+        Afterwards, sign out and sign in with this email and your new individual password.</p>
+      <form id="ownerSetupForm" method="POST" action="/api/users">
+        <input type="hidden" name="action" value="setup_owner">
+        <p><label>Current shared admin password<br><input type="password" name="adminPassword" autocomplete="current-password" required></label></p>
+        <p><label>New individual owner password<br><input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="1024" required></label></p>
+        <p><label>Confirm individual owner password<br><input type="password" name="confirm" autocomplete="new-password" minlength="8" maxlength="1024" required></label></p>
+        <button type="submit" class="btn-sm">Set up owner account</button>
+        <div id="ownerSetupStatus" role="status" class="slot-meta"></div>
+      </form>
+    </div>` : ""}
     <div id="usersStatusBanner" class="banner" style="margin-top:0;margin-bottom:14px;"></div>
     <div id="activeUsersBox"><div class="slot-meta">Loading accounts...</div></div>
   </div>
@@ -1106,6 +1120,31 @@ cnrCandidates = (candRes && candRes.candidates) || [];
       usersShowStatus('err', err.message);
     }
   }
+
+  var ownerSetupForm = document.getElementById('ownerSetupForm');
+  if (ownerSetupForm) ownerSetupForm.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var status = document.getElementById('ownerSetupStatus');
+    var button = ownerSetupForm.querySelector('button');
+    button.disabled = true;
+    status.textContent = 'Saving owner account...';
+    try {
+      var response = await fetch('/api/users', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'setup_owner', adminPassword: ownerSetupForm.elements.adminPassword.value,
+          password: ownerSetupForm.elements.password.value, confirm: ownerSetupForm.elements.confirm.value }),
+      });
+      var result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Owner setup failed.');
+      status.textContent = 'Owner account ready. Sign out, then sign in with the owner email and your new individual password.';
+      await loadUsersPanel();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      ownerSetupForm.reset();
+      button.disabled = false;
+    }
+  });
 
   async function loadUsersPanel() {
     try {
