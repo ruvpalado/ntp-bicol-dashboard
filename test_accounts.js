@@ -13,15 +13,27 @@ const BASE = __dirname + "/";
 
 // ---------------------------------------------------------------- in-memory blob
 const BLOB = new Map();
+const versions = new Map();
+let readFailure = false, writeConflict = false, writeFailure = false;
+class BlobNotFoundError extends Error {}
+class BlobPreconditionFailedError extends Error {}
 const origLoad = Module._load;
 Module._load = function (request) {
   if (request === "@vercel/blob") {
     return {
+      BlobNotFoundError, BlobPreconditionFailedError,
       async get(p) {
-        if (!BLOB.has(p)) { const e = new Error("not found"); e.statusCode = 404; throw e; }
-        return { statusCode: 200, stream: { text: async () => BLOB.get(p) }, blob: { uploadedAt: "" } };
+        if (readFailure) throw new Error("Storage unavailable");
+        if (!BLOB.has(p)) throw new BlobNotFoundError("not found");
+        return { statusCode: 200, stream: { text: async () => BLOB.get(p) }, blob: { uploadedAt: "", etag: String(versions.get(p)) } };
       },
-      async put(p, b) { BLOB.set(p, String(b)); return { url: "memory://" + p }; },
+      async put(p, b, options) {
+        if (writeFailure) throw new Error("Write unavailable");
+        if (writeConflict || (options.ifMatch && options.ifMatch !== String(versions.get(p))) ||
+            (!options.allowOverwrite && BLOB.has(p))) throw new BlobPreconditionFailedError();
+        BLOB.set(p, String(b)); versions.set(p, (versions.get(p) || 0) + 1);
+        return { url: "memory://" + p };
+      },
       async del(p) { BLOB.delete(p); },
     };
   }
@@ -298,6 +310,75 @@ function extractToken(mailHtml) {
     u.status = "revoked"; u.resetToken = null;
     await userStore.saveAllUsers(all);
   }
+
+  // Owner bootstrap: no email dependency and no general shared-session approval rights.
+  const OWNER = "ruvpalado@gmail.com";
+  const setupBody = { action: "setup_owner", adminPassword: "master-pw", password: "individual-owner-password", confirm: "individual-owner-password" };
+  async function setup(identity, overrides = {}) {
+    const res = mockRes();
+    await users(mockReq({ method: "POST", cookie: identity && sessionCookieFor(identity), body: { ...setupBody, ...overrides } }), res);
+    return res;
+  }
+  const snapshot = BLOB.get("ntp-users/users.json");
+  BLOB.delete("ntp-users/users.json");
+  check("owner setup creates a missing account store", (await setup("master"))._status === 200);
+  check("new store contains only designated owner", (await userStore.getAllUsers()).length === 1 && !!(await userStore.verifyLogin(OWNER, setupBody.password)));
+  BLOB.set("ntp-users/users.json", snapshot);
+  BLOB.set("ntp-users/users.json", "not valid json");
+  check("corrupt store cannot be replaced by setup", (await setup("master"))._status === 500 && BLOB.get("ntp-users/users.json") === "not valid json");
+  BLOB.set("ntp-users/users.json", snapshot);
+  for (const identity of [null, "staff@example.test", OWNER]) {
+    const denied = await setup(identity);
+    check("bootstrap denied for " + identity, denied._status === (identity ? 403 : 401));
+  }
+  for (const overrides of [{ adminPassword: "wrong" }, { password: "short", confirm: "short" },
+    { confirm: "different" }, { password: "master-pw", confirm: "master-pw" }]) {
+    const denied = await setup("master", overrides);
+    check("invalid bootstrap credentials/password rejected", [400, 403].includes(denied._status));
+  }
+  check("denied setup leaves storage unchanged", BLOB.get("ntp-users/users.json") === snapshot);
+  const mailCount = SENT_EMAILS.length;
+  readFailure = true;
+  check("storage read failure fails closed", (await setup("master"))._status === 500);
+  readFailure = false;
+  writeFailure = true;
+  check("storage write failure reported", (await setup("master"))._status === 500);
+  writeFailure = false;
+  writeConflict = true;
+  check("concurrent setup conflict cannot overwrite", (await setup("master"))._status === 409);
+  writeConflict = false;
+  check("failed storage operations preserve accounts", BLOB.get("ntp-users/users.json") === snapshot);
+  for (const state of [null, "pending_setup", "pending_approval", "active", "rejected", "revoked"]) {
+    const all = JSON.parse(snapshot).filter(u => u.email !== OWNER);
+    if (state) all.push({ email: OWNER, status: state, passwordHash: auth.hashPassword("existing-password"),
+      setupToken: { value: "old-setup" }, resetToken: { value: "old-reset" } });
+    await userStore.saveAllUsers(all);
+    const before = BLOB.get("ntp-users/users.json");
+    const response = await setup("master", { email: "attacker@example.test" });
+    const allowed = !state || state.startsWith("pending_");
+    check("owner setup handles " + state, response._status === (allowed ? 200 : 409));
+    if (allowed) {
+      const owner = await userStore.findByEmail(OWNER);
+      check("fixed owner identity, active, hashed, tokens cleared", owner.status === "active" &&
+        auth.verifyPassword(setupBody.password, owner.passwordHash) && !owner.setupToken && !owner.resetToken);
+      check("other accounts preserved", JSON.stringify((await userStore.getAllUsers()).filter(u => u.email !== OWNER)) === JSON.stringify(all.filter(u => u.email !== OWNER)));
+      check("setup response contains no password hash or session upgrade", !JSON.stringify(response._json).includes("passwordHash") && !response._headers["Set-Cookie"]);
+      const signedIn = mockRes();
+      await login(mockReq({ method: "POST", body: { email: OWNER, password: setupBody.password } }), signedIn);
+      const cookie = (signedIn._headers["Set-Cookie"] || "").split(";")[0];
+      check("new owner password signs in as individual, not master", auth.getSessionIdentity({ headers: { cookie } }) === OWNER);
+      for (const action of ["approve", "reject", "delete"]) {
+        const request = await userStore.createSignupRequest({ email: action + "@example.test" });
+        if (action === "approve") await userStore.setPasswordFromSetupToken(request.setupToken, "staff-password");
+        const result = mockRes();
+        await users(mockReq({ method: "POST", cookie, body: { action, email: request.user.email } }), result);
+        check("bootstrapped owner can " + action, result._status === 200);
+      }
+    } else {
+      check("configured/disabled owner cannot be overwritten", BLOB.get("ntp-users/users.json") === before);
+    }
+  }
+  check("bootstrap itself sends no mail (only approval notifications)", SENT_EMAILS.length === mailCount + 3);
 
   const pass = results.filter((r) => r[1]).length;
   const fail = results.filter((r) => !r[1]);

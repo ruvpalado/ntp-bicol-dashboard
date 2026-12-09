@@ -65,9 +65,34 @@ async function checkUi() {
     try {
       for (const script of w.document.querySelectorAll('script:not([src])')) w.eval(script.textContent);
       await w.loadUsersPanel();
+      assert.equal(!!w.document.getElementById('ownerSetupForm'), identity === 'master', 'setup form is shared-admin only');
       assert.equal(w.document.querySelectorAll('[data-approve]').length, identity === OWNER ? 1 : 0, `${identity}: approve control`);
       assert.equal(w.document.querySelectorAll('[data-reject]').length, identity === OWNER ? 1 : 0, `${identity}: reject control`);
       assert.equal(w.document.querySelectorAll('[data-delete-pending]').length, identity === OWNER ? 2 : 0, `${identity}: delete controls for both pending statuses`);
+      if (identity === 'master') {
+        const form = w.document.getElementById('ownerSetupForm');
+        assert.equal(form.method, 'post', 'no credential-bearing GET fallback');
+        let sent;
+        w.fetch = async (url, options) => {
+          if (options && options.method === 'POST') { sent = JSON.parse(options.body); return { ok: true, json: async () => ({ ok: true }) }; }
+          return { ok: true, json: async () => ({ users: pending, blobConfigured: true }) };
+        };
+        form.elements.adminPassword.value = 'test-shared-password';
+        form.elements.password.value = form.elements.confirm.value = 'test-individual-password';
+        form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(sent.action, 'setup_owner');
+        assert.equal(sent.adminPassword, 'test-shared-password');
+        assert.equal(sent.password, sent.confirm);
+        assert.match(w.document.getElementById('ownerSetupStatus').textContent, /Owner account ready/);
+        assert.equal(form.elements.password.value, '', 'clear credentials after submission');
+        assert.equal(form.elements.adminPassword.value, '');
+        assert.equal(form.querySelector('button').disabled, false);
+        w.fetch = async () => ({ ok: false, json: async () => ({ error: 'Already configured' }) });
+        form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(w.document.getElementById('ownerSetupStatus').textContent, 'Already configured');
+      }
     } finally { w.close(); }
   }
 }

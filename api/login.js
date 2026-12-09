@@ -85,7 +85,7 @@ module.exports = async (req, res) => {
 
     // The shared master password still works exactly as before, checked first and regardless of
     // whatever (if anything) is in the email field - this is what keeps the very first admin able to
-    // sign in and approve individual accounts, with no chicken-and-egg setup problem.
+    // sign in and set up the individual owner account, which can approve account requests.
     if (process.env.ADMIN_PASSWORD && safeEqual(password, process.env.ADMIN_PASSWORD)) {
       const token = createSessionToken("master");
       res.setHeader(

@@ -241,3 +241,22 @@ node test_admin_ui.js                  # renders the real admin page and clicks 
 node test_consolidation_equivalence.js # proves split-then-merge reproduces regional KPIs exactly
 node test_aggregation_integrity.js     # region equals the sum of its provinces, exactly
 ```
+
+## First-time individual owner setup
+
+`ADMIN_PASSWORD` is a shared login: entering an email alongside it still creates a shared-admin
+session. It does not create an individual account or grant owner-only request permissions.
+
+1. Sign in with the shared admin password and open **Team Accounts** on `/admin`.
+2. Under **Set up individual owner account**, confirm the current shared admin password and choose
+   a separate individual password (at least eight characters, different from the shared password).
+3. Select **Set up owner account**, then sign out and sign in with the designated owner email
+   shown in the form and the new individual password. The header must show that email, not
+   `admin (shared password)`.
+4. The owner can now approve, reject, and delete pending requests. Approval requires completed
+   password setup; deletion also applies to requests still awaiting password setup.
+
+This first-time flow does not send email. It creates the designated owner or activates their pending
+request, clears old setup/reset links, and preserves other accounts. It requires connected account
+storage and will not overwrite an active, rejected, or revoked owner. Existing active owners should
+use their individual credentials or **Forgot password?** (which requires working email delivery).
