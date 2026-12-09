@@ -3,6 +3,7 @@ const { getCurrentKpi, blobConfigured } = require("../lib/kpiStore");
 const { AWARD_CATEGORIES } = require("../lib/awardRanking");
 const { PROVINCE_SLOTS, REFERENCE_SLOTS } = require("../lib/provinceTemplate");
 const { canClearHistory } = require("../lib/historyAccess");
+const { canManageAccountRequests } = require("../lib/accountRequestAccess");
 
 const PROVINCE_LABELS = {
   ALBAY: "Albay", "CAMARINES NORTE": "Camarines Norte", "CAMARINES SUR": "Camarines Sur",
@@ -342,7 +343,8 @@ function adminPageHtml({ updatedAt, source, storageWarning, dataQualityIssues, p
     <h2>Team Accounts</h2>
     <div class="standings-hint">
       Accounts request access via the login page&rsquo;s &ldquo;Create an account&rdquo; link and are
-      approved by an admin. Approved accounts appear below and can be revoked at any time. The shared
+      approved only by the designated owner account. Only that account can approve, reject, or
+      delete account requests. Approved accounts appear below and can be revoked at any time. The shared
       admin password (used to sign in right now if you&rsquo;re not using an individual account) still
       works regardless of anything here.
     </div>
@@ -354,6 +356,7 @@ function adminPageHtml({ updatedAt, source, storageWarning, dataQualityIssues, p
   // "Uploaded by" is no longer a free-text field - it's recorded straight off the signed-in
   // session, so the log always names the real account rather than whatever a person typed in.
   var CURRENT_USER = ${JSON.stringify(signedInAs || "master")};
+  var CAN_MANAGE_ACCOUNT_REQUESTS = ${JSON.stringify(canManageAccountRequests(signedInAs))};
   const statusBanner = document.getElementById('statusBanner');
   function showStatus(cls, msg) {
     statusBanner.className = 'banner ' + cls + ' show';
@@ -1124,7 +1127,7 @@ cnrCandidates = (candRes && candRes.candidates) || [];
       activeUsersBox.innerHTML =
         '<div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px;">PENDING (' + pending.length + ')</div>' +
         (pending.length ? pending.map(function (u) {
-          var actions = u.status === 'pending_approval'
+          var actions = !CAN_MANAGE_ACCOUNT_REQUESTS ? '' : u.status === 'pending_approval'
             ? '<button type="button" class="btn-sm" data-approve="' + esc(u.email) + '">Approve</button>' +
               '<button type="button" class="btn-sm btn-danger" data-reject="' + esc(u.email) + '">Reject</button>' +
               '<button type="button" class="btn-sm btn-danger" data-delete-pending="' + esc(u.email) + '">Delete</button>'

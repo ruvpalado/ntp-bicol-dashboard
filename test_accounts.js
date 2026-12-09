@@ -164,7 +164,7 @@ function extractToken(mailHtml) {
   }
   {
     const res = mockRes();
-    await users(mockReq({ method: "POST", body: { email: EMAIL, action: "approve" }, cookie: sessionCookieFor("master") }), res);
+    await users(mockReq({ method: "POST", body: { email: EMAIL, action: "approve" }, cookie: sessionCookieFor("ruvpalado@gmail.com") }), res);
     check("approve action succeeds", res._status === 200 && res._json.ok === true, JSON.stringify(res._json));
     check("approval notification email sent", SENT_EMAILS.length === 2 && SENT_EMAILS[1].to === EMAIL);
   }
@@ -176,7 +176,7 @@ function extractToken(mailHtml) {
   }
   const approved = await userStore.findByEmail(EMAIL);
   check("status is active after approval", approved.status === "active", approved.status);
-  check("approvedBy recorded", approved.approvedBy === "master", approved.approvedBy);
+  check("approvedBy recorded", approved.approvedBy === "ruvpalado@gmail.com", approved.approvedBy);
 
   // Now login works.
   {
@@ -253,7 +253,7 @@ function extractToken(mailHtml) {
   await userStore.setPasswordFromSetupToken(u2.setupToken.value, "somepassword1");
   {
     const res = mockRes();
-    await users(mockReq({ method: "POST", body: { email: EMAIL2, action: "reject" }, cookie: sessionCookieFor("master") }), res);
+    await users(mockReq({ method: "POST", body: { email: EMAIL2, action: "reject" }, cookie: sessionCookieFor("ruvpalado@gmail.com") }), res);
     check("reject action succeeds", res._status === 200 && res._json.ok === true);
   }
   const rejected = await userStore.findByEmail(EMAIL2);
@@ -269,14 +269,14 @@ function extractToken(mailHtml) {
   await userStore.createSignupRequest({ name: "A", surname: "B", contactNumber: "123", email: EMAIL3 });
   {
     const res = mockRes();
-    await users(mockReq({ method: "POST", body: { email: EMAIL3, action: "delete" }, cookie: sessionCookieFor("master") }), res);
+    await users(mockReq({ method: "POST", body: { email: EMAIL3, action: "delete" }, cookie: sessionCookieFor("ruvpalado@gmail.com") }), res);
     check("delete action succeeds on a pending request", res._status === 200 && res._json.ok === true);
   }
   check("deleted pending request is physically removed", (await userStore.findByEmail(EMAIL3)) === null);
   {
     const res = mockRes();
     // Deleting a non-existent / non-pending account is rejected, not silently ignored.
-    await users(mockReq({ method: "POST", body: { email: EMAIL, action: "delete" }, cookie: sessionCookieFor("master") }), res);
+    await users(mockReq({ method: "POST", body: { email: EMAIL, action: "delete" }, cookie: sessionCookieFor("ruvpalado@gmail.com") }), res);
     check("delete rejects an active (non-pending) account", res._status === 400);
   }
 

@@ -1,6 +1,7 @@
 // Admin-only: list accounts and approve/reject/revoke them. Mirrors the auth-gating pattern used by
 // api/province-data.js and api/awards.js (isAuthenticated(req) check first, everything else after).
 const { isAuthenticated, getSessionIdentity } = require("../lib/auth");
+const { canManageAccountRequests } = require("../lib/accountRequestAccess");
 const userStore = require("../lib/userStore");
 const email = require("../lib/email");
 
@@ -29,8 +30,12 @@ module.exports = async (req, res) => {
       res.status(400).json({ error: "Provide email and a valid action (approve/reject/revoke/delete)." });
       return;
     }
+    const actor = getSessionIdentity(req);
+    if (["approve", "reject", "delete"].includes(action) && !canManageAccountRequests(actor)) {
+      res.status(403).json({ error: "Only the designated account owner can approve, reject, or delete account requests." });
+      return;
+    }
     try {
-      const actor = getSessionIdentity(req) || "master";
       let result;
       if (action === "approve") {
         result = await userStore.approveUser(targetEmail, actor);
