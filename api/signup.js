@@ -7,6 +7,8 @@ function pageShell({ title, bodyHtml }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/favicon.png">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} - NTP Bicol Region Dashboard</title>
