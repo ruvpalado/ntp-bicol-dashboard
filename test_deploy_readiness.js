@@ -140,19 +140,19 @@ for (const f of fs.readdirSync(path.join(ROOT, "lib")).filter((x) => x.endsWith(
 function hasTabIcon(html) {
   const head = String(html).match(/<head>([\s\S]*?)<\/head>/i);
   return !!head && head[1].includes('href="/favicon.ico"') &&
-    head[1].includes('type="image/png" sizes="64x64" href="/assets/favicon.png"');
+    head[1].includes('type="image/png" sizes="512x512" href="/assets/favicon.png"');
 }
 {
   const png = fs.readFileSync(path.join(ROOT, "assets/favicon.png"));
-  check("PNG tab icon is a valid 64x64 image",
+  check("PNG tab icon is a valid 512x512 image",
     png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-    png.readUInt32BE(16) === 64 && png.readUInt32BE(20) === 64);
+    png.readUInt32BE(16) === 512 && png.readUInt32BE(20) === 512);
   const ico = fs.readFileSync(path.join(ROOT, "favicon.ico"));
   const count = ico.readUInt16LE(4);
-  const sizes = Array.from({ length: count }, (_, i) => ico[6 + 16 * i]);
+  const sizes = Array.from({ length: count }, (_, i) => (ico[6 + 16 * i] || 256));
   check("ICO tab icon supports standard browser sizes",
     ico.readUInt16LE(0) === 0 && ico.readUInt16LE(2) === 1 &&
-    [16, 32, 48, 64].every((size) => sizes.includes(size)));
+    [16, 32, 48, 64, 128, 256].every((size) => sizes.includes(size)));
   for (const file of apiFiles) {
     const source = fs.readFileSync(path.join(ROOT, "api", file), "utf8");
     const heads = [...source.matchAll(/<head>[\s\S]*?<\/head>/gi)];
