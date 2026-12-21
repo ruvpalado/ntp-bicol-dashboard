@@ -56,6 +56,8 @@ function adminPageHtml({ updatedAt, source, storageWarning, dataQualityIssues, p
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64">
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin - NTP Bicol Region Dashboard</title>

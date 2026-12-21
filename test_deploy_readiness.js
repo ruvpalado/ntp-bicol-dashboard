@@ -136,6 +136,32 @@ for (const f of fs.readdirSync(path.join(ROOT, "lib")).filter((x) => x.endsWith(
   check("consolidation reads only province entries", !/getMaster/.test(consolidateSrc));
 }
 
+// Every server-rendered HTML document, including auth and error pages, needs the same tab icon.
+function hasTabIcon(html) {
+  const head = String(html).match(/<head>([\s\S]*?)<\/head>/i);
+  return !!head && head[1].includes('href="/favicon.ico"') &&
+    head[1].includes('type="image/png" sizes="64x64" href="/assets/favicon.png"');
+}
+{
+  const png = fs.readFileSync(path.join(ROOT, "assets/favicon.png"));
+  check("PNG tab icon is a valid 64x64 image",
+    png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+    png.readUInt32BE(16) === 64 && png.readUInt32BE(20) === 64);
+  const ico = fs.readFileSync(path.join(ROOT, "favicon.ico"));
+  const count = ico.readUInt16LE(4);
+  const sizes = Array.from({ length: count }, (_, i) => ico[6 + 16 * i]);
+  check("ICO tab icon supports standard browser sizes",
+    ico.readUInt16LE(0) === 0 && ico.readUInt16LE(2) === 1 &&
+    [16, 32, 48, 64].every((size) => sizes.includes(size)));
+  for (const file of apiFiles) {
+    const source = fs.readFileSync(path.join(ROOT, "api", file), "utf8");
+    const heads = [...source.matchAll(/<head>[\s\S]*?<\/head>/gi)];
+    for (const [index, head] of heads.entries()) {
+      check(`api/${file} HTML document ${index + 1} declares the tab icons`, hasTabIcon(head[0]));
+    }
+  }
+}
+
 // ---------------------------------------------------------------- 6. the public page renders
 // Two paths matter now: the awaiting-uploads page when nothing is stored, and the real dashboard
 // once a consolidated dataset exists.
@@ -158,6 +184,7 @@ for (const f of fs.readdirSync(path.join(ROOT, "lib")).filter((x) => x.endsWith(
       check("GET / responds when nothing is uploaded", !err && status === 200, err && err.message);
       check("empty state names the outstanding areas", /Awaiting provincial data/.test(body) && /<li>/.test(body));
       check("empty state shows no figures", !/rate_per_100k/.test(body));
+      check("rendered empty state declares the tab icons", hasTabIcon(body));
       if (savedTok) process.env.BLOB_READ_WRITE_TOKEN = savedTok;
       if (savedId) process.env.BLOB_STORE_ID = savedId;
 
@@ -169,6 +196,7 @@ for (const f of fs.readdirSync(path.join(ROOT, "lib")).filter((x) => x.endsWith(
       } catch (e) { e2 = e; }
       check("dashboard HTML builds from a consolidated dataset", !e2, e2 && e2.message);
       if (html) {
+        check("rendered dashboard declares the tab icons", hasTabIcon(html));
         check("built page has no unreplaced data placeholder", !html.includes("__DATA_JSON__"));
         // Parsing the generated module alone misses syntax errors inside its browser-script strings.
         const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
